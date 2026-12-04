@@ -209,8 +209,7 @@ func From(err error) *Error {
 	}
 
 	// Already an orberror?
-	var orbErr *Error
-	if errors.As(err, &orbErr) {
+	if orbErr, ok := errors.AsType[*Error](err); ok {
 		return orbErr
 	}
 

@@ -5,31 +5,33 @@ on:
       - "**"
       - "!main"
   pull_request: {}
+
 permissions: read-all
 jobs:
   golangci:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
-          check-latest: true
-      - name: Run Linters
-        run: ./scripts/test.sh lint
+          go-version: "1.27.4"
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          args: --timeout=10m
   summary:
     name: Summary
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
-          check-latest: true
+          go-version: "1.27.4"
       - name: Create Summary
         run: ./scripts/test.sh summary

@@ -31,7 +31,7 @@ import (
 //	"require":        tls.RequireAnyClientCert
 //	"verify":         tls.VerifyClientCertIfGiven
 //	"require+verify": tls.RequireAndVerifyClientCert
-type ClientAuth struct{ tls.ClientAuthType }
+type ClientAuth struct{ tls.ClientAuthType } //nolint:recvcheck
 
 var clientAuthTypes = map[string]tls.ClientAuthType{ //nolint:gochecknoglobals
 	"none":           tls.NoClientCert,

@@ -13,6 +13,7 @@ linters:
     - dogsled
     - err113
     - exhaustruct
+    - exhaustruct_v5
     - forcetypeassert
     - gochecknoinits
     - godox
@@ -100,7 +101,7 @@ linters:
           - gocyclo
           - gosec
           - varnamelen
-          - wsl_5
+          - wsl_v5
         path: _test\.go
     paths:
       - third_party$

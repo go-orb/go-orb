@@ -63,7 +63,7 @@ func TestPriorityListConcurrent(t *testing.T) {
 				t.Errorf("add: %v", err)
 			}
 
-			for range l.Iterate(false) { //nolint:revive
+			for range l.Iterate(false) {
 			}
 		})
 	}
