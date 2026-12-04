@@ -17,7 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -85,7 +85,7 @@ func (auth ClientAuth) MarshalJSON() ([]byte, error) {
 }
 
 // MarshalYAML satisfies the yaml.Marshaler interface.
-func (auth ClientAuth) MarshalYAML() (interface{}, error) {
+func (auth ClientAuth) MarshalYAML() (any, error) {
 	s := auth.String()
 	if s == "" {
 		return nil, invalidClientAuthTypeValueError(auth.ClientAuthType)
@@ -97,7 +97,9 @@ func (auth ClientAuth) MarshalYAML() (interface{}, error) {
 // UnmarshalJSON satisfies the json.Unmarshaler interface.
 func (auth *ClientAuth) UnmarshalJSON(b []byte) error {
 	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
+
+	err := json.Unmarshal(b, &s)
+	if err != nil {
 		return err
 	}
 
@@ -105,9 +107,11 @@ func (auth *ClientAuth) UnmarshalJSON(b []byte) error {
 }
 
 // UnmarshalYAML satisfies the yaml.Unmarshaler interface.
-func (auth *ClientAuth) UnmarshalYAML(u func(interface{}) error) error {
+func (auth *ClientAuth) UnmarshalYAML(u func(any) error) error {
 	var s string
-	if err := u(&s); err != nil {
+
+	err := u(&s)
+	if err != nil {
 		return err
 	}
 
@@ -120,7 +124,7 @@ func (auth *ClientAuth) UnmarshalYAML(u func(interface{}) error) error {
 type ConfigFiles struct {
 	RootCAFiles   []string   `json:"rootCAFiles,omitempty"   yaml:"rootCAFiles,omitempty"`   //nolint:tagliatelle
 	ClientCAFiles []string   `json:"clientCAFiles,omitempty" yaml:"clientCAFiles,omitempty"` //nolint:tagliatelle
-	ClientAuth    ClientAuth `json:"clientAuth,omitempty"    yaml:"clientAuth,omitempty"`
+	ClientAuth    ClientAuth `json:"clientAuth,omitzero"     yaml:"clientAuth,omitempty"`
 	Certificates  []struct {
 		CertFile string `json:"certFile" yaml:"certFile"`
 		KeyFile  string `json:"keyFile"  yaml:"keyFile"`
@@ -143,13 +147,14 @@ func (t Config) MarshalJSON() ([]byte, error) {
 }
 
 // MarshalYAML satisfies the yaml.Marshaler interface.
-func (t Config) MarshalYAML() (interface{}, error) {
+func (t Config) MarshalYAML() (any, error) {
 	return t.ConfigFiles, nil
 }
 
 // UnmarshalJSON satisfies the json.Unmarshaler interface.
 func (t *Config) UnmarshalJSON(b []byte) (err error) {
-	if err = json.Unmarshal(b, &t.ConfigFiles); err != nil {
+	err = json.Unmarshal(b, &t.ConfigFiles)
+	if err != nil {
 		return
 	}
 
@@ -159,8 +164,9 @@ func (t *Config) UnmarshalJSON(b []byte) (err error) {
 }
 
 // UnmarshalYAML satisfies the yaml.Unmarshaler interface.
-func (t *Config) UnmarshalYAML(u func(interface{}) error) (err error) {
-	if err = u(&t.ConfigFiles); err != nil {
+func (t *Config) UnmarshalYAML(u func(any) error) (err error) {
+	err = u(&t.ConfigFiles)
+	if err != nil {
 		return
 	}
 
@@ -206,10 +212,13 @@ func loadCertPool(files []string) (*x509.CertPool, error) {
 	pool := x509.NewCertPool()
 
 	for _, f := range files {
-		if pem, err := os.ReadFile(path.Clean(f)); err == nil {
-			pool.AppendCertsFromPEM(pem)
-		} else {
+		pem, err := os.ReadFile(filepath.Clean(f))
+		if err != nil {
 			return nil, err
+		}
+
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("failed to append certificates from %q", f)
 		}
 	}
 

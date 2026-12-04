@@ -1,5 +1,7 @@
 package server
 
+import "github.com/go-orb/go-orb/codecs"
+
 // DefaultConfigSection is the section key used in config files used to
 // configure the server options.
 var DefaultConfigSection = "server" //nolint:gochecknoglobals
@@ -26,10 +28,7 @@ type EntrypointConfig struct {
 
 	OptMiddlewares []Middleware       `json:"-" yaml:"-"`
 	OptHandlers    []RegistrationFunc `json:"-" yaml:"-"`
-}
-
-func (e *EntrypointConfig) config() *EntrypointConfig {
-	return e
+	Codecs         codecs.Resolver    `json:"-" yaml:"-"`
 }
 
 // NewEntrypointConfig creates a new entrypoint config with the given opts.
@@ -43,6 +42,10 @@ func NewEntrypointConfig(opts ...Option) *EntrypointConfig {
 	}
 
 	return cfg
+}
+
+func (e *EntrypointConfig) config() *EntrypointConfig {
+	return e
 }
 
 // WithEntrypointPlugin sets the plugin of the entrypoint.
@@ -77,12 +80,21 @@ func WithEntrypointHandlers(hs ...RegistrationFunc) Option {
 	}
 }
 
+// WithEntrypointCodecs sets the codec resolver for the entrypoint.
+func WithEntrypointCodecs(r codecs.Resolver) Option {
+	return func(cfg EntrypointConfigType) {
+		c := cfg.config()
+		c.Codecs = r
+	}
+}
+
 // Config is the global config for servers.
 type Config struct {
 	Middlewares []MiddlewareConfig          `json:"middlewares,omitempty" yaml:"middlewares,omitempty"`
 	Handlers    []string                    `json:"handlers,omitempty"    yaml:"handlers,omitempty"`
 	Entrypoints map[string]EntrypointConfig `json:"entrypoints,omitempty" yaml:"entrypoints,omitempty"`
 
+	Codecs                codecs.Resolver                 `json:"-" yaml:"-"`
 	functionalEntrypoints map[string]EntrypointConfigType `json:"-" yaml:"-"`
 }
 
@@ -107,5 +119,12 @@ type ConfigOption func(*Config)
 func WithEntrypointConfig(epName string, config EntrypointConfigType) ConfigOption {
 	return func(c *Config) {
 		c.functionalEntrypoints[epName] = config
+	}
+}
+
+// WithCodecs sets the codec resolver passed to entrypoints created by this server.
+func WithCodecs(r codecs.Resolver) ConfigOption {
+	return func(c *Config) {
+		c.Codecs = r
 	}
 }

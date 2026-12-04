@@ -1,4 +1,3 @@
-// Package client provides an interface and helpers for go-orb clients.
 package client
 
 import (

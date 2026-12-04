@@ -14,6 +14,7 @@ func NewList[T fmt.Stringer]() *List[T] {
 }
 
 // List is a list container of T.
+// This is not concurrent safe.
 type List[T fmt.Stringer] struct {
 	elements []T
 }
@@ -53,7 +54,8 @@ func (c *List[T]) Clear() {
 	c.elements = []T{}
 }
 
-// Clone makes a deep copy of the current list.
+// Clone returns a copy of the current list, the elements themselves are not
+// copied.
 func (c *List[T]) Clone() *List[T] {
 	clone := NewList[T]()
 	clone.elements = slices.Clone(c.elements)

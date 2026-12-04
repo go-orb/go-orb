@@ -28,7 +28,7 @@ type NackFunc func() error
 // Event is the object returned by the broker when you subscribe to a topic.
 type Event struct {
 	// Handler is a reference to the client.
-	Handler Client
+	Handler Client `json:"-" yaml:"-"`
 
 	// Timestamp of the event
 	Timestamp time.Time
@@ -52,6 +52,10 @@ func (e *Event) Unmarshal(v any) error {
 
 // Ack acknowledges successful processing of the event in ManualAck mode.
 func (e *Event) Ack() error {
+	if e.ackFunc == nil {
+		return nil
+	}
+
 	return e.ackFunc()
 }
 
@@ -62,6 +66,10 @@ func (e *Event) SetAckFunc(f AckFunc) {
 
 // Nack negatively acknowledges processing of the event (i.e. failure) in ManualAck mode.
 func (e *Event) Nack() error {
+	if e.nackFunc == nil {
+		return nil
+	}
+
 	return e.nackFunc()
 }
 
@@ -88,6 +96,9 @@ type Client interface {
 
 	// GetCodec returns the codec used by the handler for publish and subscribe.
 	GetPublishCodec() codecs.Marshaler
+
+	// Codecs returns the codec resolver used by the client for request/response encoding.
+	Codecs() codecs.Resolver
 
 	// Publish publishes a Event to the given topic.
 	Publish(ctx context.Context, topic string, event any, opts ...PublishOption) error
@@ -129,23 +140,28 @@ func (e *Req[TReq, TResp]) Request(ctx context.Context, handler Client, topic st
 	options := NewRequestOptions(opts...)
 	e.ContentType = options.ContentType
 
-	d := []byte{}
-	// The err here will be copied into the result.
-	codec, err := codecs.GetMime(e.ContentType)
-	if err == nil {
-		// The err here will be copied into the result.
-		d, err = codec.Marshal(e.Data)
+	result := new(TResp)
+
+	if handler.Codecs() == nil {
+		return result, orberrors.From(fmt.Errorf("%w for %s, no codec registry configured", codecs.ErrUnknownMimeType, e.ContentType))
+	}
+
+	codec, err := handler.Codecs().GetMime(e.ContentType)
+	if err != nil {
+		return result, orberrors.From(err)
+	}
+
+	d, err := codec.Marshal(e.Data)
+	if err != nil {
+		return result, orberrors.From(err)
 	}
 
 	bEv := &Req[[]byte, any]{
 		Topic:       topic,
 		ContentType: e.ContentType,
 		Data:        d,
-		Err:         err,
 		handler:     handler,
 	}
-
-	result := new(TResp)
 
 	reply, err := handler.Request(ctx, bEv, opts...)
 	if err != nil {
@@ -193,7 +209,12 @@ func HandleRequest[TReq any, TResp any](
 	myCb := func(ctx context.Context, event *Req[[]byte, []byte]) {
 		rv := new(TReq)
 
-		codec, err := codecs.GetMime(event.ContentType)
+		if handler.Codecs() == nil {
+			event.replyFunc(ctx, nil, fmt.Errorf("%w for %s, no codec registry configured", codecs.ErrUnknownMimeType, event.ContentType))
+			return
+		}
+
+		codec, err := handler.Codecs().GetMime(event.ContentType)
 		if err != nil {
 			event.replyFunc(ctx, nil, err)
 			return
@@ -222,15 +243,17 @@ func HandleRequest[TReq any, TResp any](
 	go handler.HandleRequest(ctx, topic, myCb)
 }
 
-// Provide creates a new client instance with the implementation from cfg.Plugin.
-func Provide(
+// Provide creates a new event client instance using this Registry and registers it as a component.
+func (r *Registry) Provide(
 	svcCtx *cli.ServiceContextWithConfig,
 	components *types.Components,
 	logger log.Logger,
-	opts ...Option) (Type, error) {
+	opts ...Option,
+) (Type, error) {
 	cfg := NewConfig(opts...)
 
-	if err := config.Parse(nil, DefaultConfigSection, svcCtx.Config(), &cfg); err != nil && !errors.Is(err, config.ErrNoSuchKey) {
+	err := config.Parse(nil, DefaultConfigSection, svcCtx.Config(), &cfg)
+	if err != nil && !errors.Is(err, config.ErrNoSuchKey) {
 		return Type{}, err
 	}
 
@@ -239,7 +262,7 @@ func Provide(
 		cfg.Plugin = DefaultEventPlugin
 	}
 
-	provider, ok := plugins.Get(cfg.Plugin)
+	provider, ok := r.Get(cfg.Plugin)
 	if !ok {
 		return Type{}, fmt.Errorf("event plugin (%s) not found, did you register it?", cfg.Plugin)
 	}
@@ -262,20 +285,12 @@ func Provide(
 		return Type{}, err
 	}
 
-	// Register the event as a component.
-	err = components.Add(instance, types.PriorityEvent)
-	if err != nil {
-		logger.Warn("while registering event as a component", "error", err)
+	if components != nil {
+		err = components.Add(instance, types.PriorityEvent)
+		if err != nil {
+			logger.Warn("while registering event as a component", "error", err)
+		}
 	}
 
 	return instance, nil
-}
-
-// ProvideNoOpts creates a new client instance with the implementation from cfg.Plugin.
-func ProvideNoOpts(
-	svcCtx *cli.ServiceContextWithConfig,
-	components *types.Components,
-	logger log.Logger,
-) (Type, error) {
-	return Provide(svcCtx, components, logger)
 }

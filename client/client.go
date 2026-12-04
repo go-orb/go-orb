@@ -60,16 +60,21 @@ type RequestInfos struct {
 }
 
 // RequestInfo returns the request infos from the context.
+// The second return value is false when the context carries no request infos.
 func RequestInfo(ctx context.Context) (RequestInfos, bool) {
 	v, ok := ctx.Value(RequestInfosKey{}).(*RequestInfos)
-	return *v, ok
+	if !ok || v == nil {
+		return RequestInfos{}, false
+	}
+
+	return *v, true
 }
 
 // Request is a typesafe shortcut for making a request.
 //
 // Example:
 //
-// resp , err := client.Request[FooResponse](context.Background(), clientWire, "service1", "Say.Hello", fooRequest)
+// resp , err := client.Request[FooResponse](context.Background(), cli, "service1", "Say.Hello", fooRequest)
 //
 // Response will be of type *FooResponse.
 func Request[TResp any, TReq any](
@@ -87,17 +92,18 @@ func Request[TResp any, TReq any](
 	return result, err
 }
 
-// New creates a new client instance with the implementation from cfg.Plugin.
-func New(
+// New creates a new client instance with the implementation from cfg.Plugin using this Registry.
+func (r *Registry) New(
 	configData map[string]any,
 	components *types.Components,
 	logger log.Logger,
-	registry registry.Type,
+	reg registry.Type,
 	opts ...Option,
 ) (Type, error) {
 	cfg := NewConfig(opts...)
 
-	if err := config.Parse(nil, DefaultConfigSection, configData, &cfg); err != nil && !errors.Is(err, config.ErrNoSuchKey) {
+	err := config.Parse(nil, DefaultConfigSection, configData, &cfg)
+	if err != nil && !errors.Is(err, config.ErrNoSuchKey) {
 		return Type{}, err
 	}
 
@@ -106,7 +112,7 @@ func New(
 		cfg.Plugin = DefaultClientPlugin
 	}
 
-	provider, ok := plugins.Get(cfg.Plugin)
+	provider, ok := r.GetPlugin(cfg.Plugin)
 	if !ok {
 		return Type{}, fmt.Errorf("client plugin (%s) not found, did you register it?", cfg.Plugin)
 	}
@@ -119,25 +125,20 @@ func New(
 
 	cLogger = cLogger.With(slog.String("component", ComponentType), slog.String("plugin", cfg.Plugin))
 
-	return provider(configData, components, cLogger, registry, opts...)
+	if cfg.Middlewares == nil {
+		opts = append([]Option{WithClientMiddlewareResolver(r)}, opts...)
+	}
+
+	return provider(configData, components, cLogger, reg, opts...)
 }
 
-// Provide creates a new client instance with the implementation from cfg.Plugin.
-func Provide(
+// Provide creates a new client instance using this Registry.
+func (r *Registry) Provide(
 	svcCtx *cli.ServiceContextWithConfig,
 	components *types.Components,
 	logger log.Logger,
 	reg registry.Type,
-	opts ...Option) (Type, error) {
-	return New(svcCtx.Config(), components, logger, reg, opts...)
-}
-
-// ProvideNoOpts provides a new client without options.
-func ProvideNoOpts(
-	svcCtx *cli.ServiceContextWithConfig,
-	components *types.Components,
-	logger log.Logger,
-	reg registry.Type,
+	opts ...Option,
 ) (Type, error) {
-	return Provide(svcCtx, components, logger, reg)
+	return r.New(svcCtx.Config(), components, logger, reg, opts...)
 }

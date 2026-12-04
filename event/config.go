@@ -44,10 +44,9 @@ type ConfigType interface {
 type Config struct {
 	// Plugin selects the client implementation.
 	Plugin string `json:"plugin" yaml:"plugin"`
-}
 
-func (c *Config) config() *Config {
-	return c
+	// Codecs resolves codecs for encoding/decoding event payloads.
+	Codecs codecs.Resolver `json:"-" yaml:"-"`
 }
 
 // WithClientPlugin set the client implementation to use.
@@ -55,6 +54,14 @@ func WithClientPlugin(n string) Option {
 	return func(cfg ConfigType) {
 		c := cfg.config()
 		c.Plugin = n
+	}
+}
+
+// WithCodecs sets the codec resolver used by the event client.
+func WithCodecs(r codecs.Resolver) Option {
+	return func(cfg ConfigType) {
+		c := cfg.config()
+		c.Codecs = r
 	}
 }
 
@@ -70,6 +77,9 @@ func NewConfig(opts ...Option) Config {
 	}
 
 	return cfg
+}
+func (c *Config) config() *Config {
+	return c
 }
 
 // RequestOptions contains options for a call.
@@ -96,7 +106,9 @@ func WithRequestContentType(ct string) RequestOption {
 // WithRequestResponseMetadata will write response Metadata into the given map.
 func WithRequestResponseMetadata(md map[string]string) RequestOption {
 	return func(o *RequestOptions) {
-		o.Metadata = md
+		if md != nil {
+			o.Metadata = md
+		}
 	}
 }
 
@@ -160,6 +172,10 @@ func NewPublishOptions(opts ...PublishOption) PublishOptions {
 		o(&cfg)
 	}
 
+	if cfg.Timestamp.IsZero() {
+		cfg.Timestamp = time.Now()
+	}
+
 	return cfg
 }
 
@@ -182,6 +198,21 @@ type ConsumeOptions struct {
 	AutoAck bool
 	// CustomRetries indicates whether to use RetryLimit
 	CustomRetries bool
+}
+
+// NewConsumeOptions generates new subscribe options with defaults.
+func NewConsumeOptions(opts ...ConsumeOption) ConsumeOptions {
+	cfg := ConsumeOptions{
+		Group:   shortuuid.New(),
+		AutoAck: true,
+	}
+
+	// Apply options.
+	for _, o := range opts {
+		o(&cfg)
+	}
+
+	return cfg
 }
 
 // GetRetryLimit returns the RetryLimit field on ConsumeOptions.
@@ -226,18 +257,4 @@ func WithRetryLimit(retries int) ConsumeOption {
 		o.RetryLimit = retries
 		o.CustomRetries = true
 	}
-}
-
-// NewConsumeOptions generates new subscribe options with defaults.
-func NewConsumeOptions(opts ...ConsumeOption) ConsumeOptions {
-	cfg := ConsumeOptions{
-		Group: shortuuid.New(),
-	}
-
-	// Apply options.
-	for _, o := range opts {
-		o(&cfg)
-	}
-
-	return cfg
 }

@@ -22,8 +22,10 @@ func SingleGet[T any](data map[string]any, key string, def T) (T, error) {
 	switch any(def).(type) {
 	case []string:
 		switch vt := value.(type) {
+		case []string:
+			return any(vt).(T), nil //nolint:errcheck
 		case []any:
-			var res = []string{}
+			var res = make([]string, 0, len(vt))
 			for _, v := range vt {
 				res = append(res, fmt.Sprintf("%v", v))
 			}

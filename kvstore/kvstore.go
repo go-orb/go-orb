@@ -31,15 +31,19 @@ var (
 type Deprecated interface {
 	// Read takes a single key and optional ReadOptions. It returns matching []*Record or an error.
 	// If no Record is found, ErrNotFound is returned.
+	//
 	// Deprecated: use Get instead.
 	Read(key string, opts ...ReadOption) ([]*Record, error)
 	// Write takes a single key and value, and optional WriteOptions.
+	//
 	// Deprecated: use Set instead.
 	Write(r *Record, opts ...WriteOption) error
 	// Delete purges the record with the corresponding key from the store.
+	//
 	// Deprecated: use Purge instead.
 	Delete(key string, opts ...DeleteOption) error
 	// List returns any keys that match, or an empty list with no error if none matched.
+	//
 	// Deprecated: use Keys instead.
 	List(opts ...ListOption) ([]string, error)
 }
@@ -122,15 +126,16 @@ type Record struct {
 	Expiry *time.Time `json:"expiry,omitempty"`
 }
 
-// New creates a new kvstore instance with the implementation from cfg.Plugin.
-func New(
+// New creates a new kvstore instance with the implementation from cfg.Plugin using this Registry.
+func (r *Registry) New(
 	configData map[string]any,
 	logger log.Logger,
 	opts ...Option,
 ) (Type, error) {
 	cfg := NewConfig(opts...)
 
-	if err := config.Parse(nil, DefaultConfigSection, configData, &cfg); err != nil && !errors.Is(err, config.ErrNoSuchKey) {
+	err := config.Parse(nil, DefaultConfigSection, configData, &cfg)
+	if err != nil && !errors.Is(err, config.ErrNoSuchKey) {
 		return Type{}, err
 	}
 
@@ -141,9 +146,9 @@ func New(
 
 	logger.Debug("KVStore", "plugin", cfg.Plugin)
 
-	provider, ok := plugins.Get(cfg.Plugin)
+	provider, ok := r.Get(cfg.Plugin)
 	if !ok {
-		return Type{}, fmt.Errorf("KVStore plugin '%s' not found, did you import it?", cfg.Plugin)
+		return Type{}, fmt.Errorf("KVStore plugin '%s' not found, did you register it?", cfg.Plugin)
 	}
 
 	// Configure the logger.
@@ -162,32 +167,24 @@ func New(
 	return instance, nil
 }
 
-// Provide provides a new KVStore.
-func Provide(
+// Provide provides a new KVStore using this Registry and registers it as a component.
+func (r *Registry) Provide(
 	svcCtx *cli.ServiceContextWithConfig,
 	components *types.Components,
 	logger log.Logger,
 	opts ...Option,
 ) (Type, error) {
-	instance, err := New(svcCtx.Config(), logger, opts...)
+	instance, err := r.New(svcCtx.Config(), logger, opts...)
 	if err != nil {
 		return Type{}, err
 	}
 
-	// Register the kvstore as a component.
-	err = components.Add(instance, types.PriorityKVStore)
-	if err != nil {
-		logger.Warn("while registering kvstore as a component", "error", err)
+	if components != nil {
+		err = components.Add(instance, types.PriorityKVStore)
+		if err != nil {
+			logger.Warn("while registering kvstore as a component", "error", err)
+		}
 	}
 
 	return instance, nil
-}
-
-// ProvideNoOpts provides a new KVStore without options.
-func ProvideNoOpts(
-	svcCtx *cli.ServiceContextWithConfig,
-	components *types.Components,
-	logger log.Logger,
-) (Type, error) {
-	return Provide(svcCtx, components, logger)
 }

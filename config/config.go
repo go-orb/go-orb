@@ -1,10 +1,11 @@
-// Package config provides config handling for go-micro.
+// Package config provides config handling for go-orb.
 package config
 
 import (
-	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"dario.cat/mergo"
@@ -13,6 +14,10 @@ import (
 )
 
 func isNumeric(s string) bool {
+	if s == "" {
+		return false
+	}
+
 	for _, v := range s {
 		if v < '0' || v > '9' {
 			return false
@@ -46,21 +51,21 @@ func WalkMap(sections []string, in map[string]any) (map[string]any, error) {
 		if i+1 < len(sections) && isNumeric(sections[i+1]) {
 			snum, err := strconv.ParseInt(sections[i+1], 10, 64)
 			if err != nil {
-				return data, fmt.Errorf("while parsing the section number: %w", err)
+				return map[string]any{}, fmt.Errorf("while parsing the section number: %w", err)
 			}
 
 			sliceData, err := SingleGet(data, section, []any{})
 			if err != nil {
-				return data, fmt.Errorf("while walking sections '%s': %w", sections, err)
+				return map[string]any{}, fmt.Errorf("while walking sections '%s': %w", sections, err)
 			}
 
 			if int64(len(sliceData)) <= snum {
-				return data, fmt.Errorf("while walking sections '%s': %w", sections, ErrNoSuchKey)
+				return map[string]any{}, fmt.Errorf("while walking sections '%s': %w", sections, ErrNoSuchKey)
 			}
 
 			tmpData, ok := sliceData[snum].(map[string]any)
 			if !ok {
-				return data, fmt.Errorf("while walking sections '%s': %w", sections, ErrNoSuchKey)
+				return map[string]any{}, fmt.Errorf("while walking sections '%s': %w", sections, ErrNoSuchKey)
 			}
 
 			data = tmpData
@@ -70,7 +75,9 @@ func WalkMap(sections []string, in map[string]any) (map[string]any, error) {
 		}
 
 		var err error
-		if data, err = SingleGet(data, section, map[string]any{}); err != nil {
+
+		data, err = SingleGet(data, section, map[string]any{})
+		if err != nil {
 			return data, fmt.Errorf("while walking sections '%s': %w", sections, err)
 		}
 	}
@@ -78,22 +85,45 @@ func WalkMap(sections []string, in map[string]any) (map[string]any, error) {
 	return data, nil
 }
 
-// Read reads url into map[string]any.
-func Read(url *url.URL) (map[string]any, error) {
-	configSource, err := getSourceForURL(url)
-	if err != nil {
-		return nil, err
-	}
-
-	result, err := configSource.Read(url)
-	if err != nil {
-		return nil, err
-	}
-
-	return result, nil
+// Loader reads and dumps config data using explicit sources and a codec resolver.
+type Loader struct {
+	codecs  codecs.Resolver
+	sources []source.Source
 }
 
-// Parse parses the config from config.Read into the given struct.
+// NewLoader creates a new Loader with the given codec resolver and config sources.
+func NewLoader(codecResolver codecs.Resolver, sources ...source.Source) *Loader {
+	return &Loader{
+		codecs:  codecResolver,
+		sources: slices.Clone(sources),
+	}
+}
+
+// Read reads u into map[string]any using the first source matching u.Scheme.
+func (l *Loader) Read(u *url.URL) (map[string]any, error) {
+	if l == nil || u == nil {
+		return nil, ErrUnknownScheme
+	}
+
+	for _, cs := range l.sources {
+		if slices.Contains(cs.Schemes(), u.Scheme) {
+			return cs.Read(u)
+		}
+	}
+
+	return nil, ErrUnknownScheme
+}
+
+// Dump serializes cfg using the codec matching codecMime from the loader's codec resolver.
+func (l *Loader) Dump(codecMime string, cfg map[string]any) ([]byte, error) {
+	if l == nil {
+		return Dump(nil, codecMime, cfg)
+	}
+
+	return Dump(l.codecs, codecMime, cfg)
+}
+
+// Parse parses the config map into the given struct.
 // Param target should be a pointer to the config to parse into.
 func Parse[TMap any](sections []string, key string, config map[string]any, target TMap) error {
 	if config == nil {
@@ -121,25 +151,15 @@ func Parse[TMap any](sections []string, key string, config map[string]any, targe
 		}
 	}
 
-	codec, err := codecs.GetMime(codecs.MimeJSON)
+	b, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
 
-	b, err := codec.Marshal(data)
-	if err != nil {
-		return err
-	}
-
-	if err := codec.Unmarshal(b, target); err != nil {
-		return err
-	}
-
-	return nil
+	return json.Unmarshal(b, target)
 }
 
-// ParseSlice parses the config from config.Read into the given slice.
-// Param target should be a pointer to the slice to parse into.
+// ParseSlice parses a slice from the config map into the given target slice pointer.
 func ParseSlice[TSlice any](sections []string, key string, config map[string]any, target TSlice) error {
 	if config == nil {
 		return nil
@@ -159,30 +179,21 @@ func ParseSlice[TSlice any](sections []string, key string, config map[string]any
 		data = config
 	}
 
-	sliceData, err := SingleGet(data, key, []any{})
-	if err != nil {
-		return err
+	val, ok := data[key]
+	if !ok {
+		return ErrNoSuchKey
 	}
 
-	if sliceData == nil {
+	if val == nil {
 		return nil
 	}
 
-	codec, err := codecs.GetMime(codecs.MimeJSON)
+	b, err := json.Marshal(val)
 	if err != nil {
 		return err
 	}
 
-	b, err := codec.Marshal(sliceData)
-	if err != nil {
-		return err
-	}
-
-	if err := codec.Unmarshal(b, target); err != nil {
-		return err
-	}
-
-	return nil
+	return json.Unmarshal(b, target)
 }
 
 // Merge merges the given source into the destination.
@@ -190,9 +201,13 @@ func Merge[T any](dst *T, src T) error {
 	return mergo.Merge(dst, src, mergo.WithOverride)
 }
 
-// Dump is a helper function to dump config to []byte.
-func Dump(codecMime string, config map[string]any) ([]byte, error) {
-	codec, err := codecs.GetMime(codecMime)
+// Dump is a helper function to dump config to []byte using the given codec resolver.
+func Dump(codecResolver codecs.Resolver, codecMime string, config map[string]any) ([]byte, error) {
+	if codecResolver == nil {
+		return nil, fmt.Errorf("%w for %s, no codec registry configured", codecs.ErrUnknownMimeType, codecMime)
+	}
+
+	codec, err := codecResolver.GetMime(codecMime)
 	if err != nil {
 		return nil, err
 	}
@@ -200,11 +215,9 @@ func Dump(codecMime string, config map[string]any) ([]byte, error) {
 	return codec.Marshal(config)
 }
 
-// HasKey returns a boolean which indidcates if the given sections and key exists in the configs.
+// HasKey returns a boolean which indicates if the given sections and key exist in the configs.
 func HasKey[T any](sections []string, key string, config map[string]any) bool {
 	var tmp T
-
-	var err error
 
 	// Walk into the sections.
 	data, err := WalkMap(sections, config)
@@ -212,57 +225,61 @@ func HasKey[T any](sections []string, key string, config map[string]any) bool {
 		return false
 	}
 
-	if _, err := SingleGet(data, key, tmp); err != nil {
-		return false
-	}
+	_, err = SingleGet(data, key, tmp)
 
-	return true
+	return err == nil
 }
 
 // ParseStruct is a helper to make any struct with `json` tags a map[string]any with sections.
+//
+// The returned map is the root of the section tree, `toParse` ends up in the
+// innermost section.
+//
+// Example:
+//
+//	ParseStruct([]string{"foo", "bar"}, cfg) returns
+//	map[string]any{"foo": map[string]any{"bar": <cfg as map>}}
 func ParseStruct[TParse any](sections []string, toParse TParse) (map[string]any, error) {
-	codec, err := codecs.GetMime(codecs.MimeJSON)
-	if err != nil {
-		return nil, err
-	}
+	root := map[string]any{}
 
-	data := map[string]any{}
+	// Walk down into the sections, creating them as needed, `data` ends up
+	// being the innermost section while `root` stays the map we return.
+	data := root
+
 	for _, s := range sections {
-		if tmp, ok := data[s]; ok {
-			switch t2 := tmp.(type) {
-			case map[string]any:
-				data = t2
-			default:
-				// Should never happen.
-				data = map[string]any{}
-			}
-		} else {
-			tmp := map[string]any{}
-			data[s] = tmp
+		if tmp, ok := data[s].(map[string]any); ok {
 			data = tmp
+			continue
 		}
+
+		tmp := map[string]any{}
+		data[s] = tmp
+		data = tmp
 	}
 
-	buf := bytes.Buffer{}
-	if err := codec.NewEncoder(&buf).Encode(toParse); err != nil {
+	b, err := json.Marshal(toParse)
+	if err != nil {
 		return nil, fmt.Errorf("encoding: %w", err)
 	}
 
-	if err := codec.NewDecoder(&buf).Decode(&data); err != nil {
+	err = json.Unmarshal(b, &data)
+	if err != nil {
 		return nil, fmt.Errorf("decoding: %w", err)
 	}
 
-	return data, nil
-}
-
-func getSourceForURL(u *url.URL) (source.Source, error) {
-	for _, cs := range source.Plugins.List() {
-		for _, scheme := range cs.Schemes() {
-			if u.Scheme == scheme {
-				return cs, nil
-			}
+	// Decoding into a map may have replaced the map `data` points at, so link
+	// the result back into its parent section.
+	if len(sections) > 0 {
+		parent := root
+		for _, s := range sections[:len(sections)-1] {
+			//nolint:errcheck // Created by the loop above.
+			parent = parent[s].(map[string]any)
 		}
+
+		parent[sections[len(sections)-1]] = data
+	} else {
+		root = data
 	}
 
-	return nil, ErrUnknownScheme
+	return root, nil
 }

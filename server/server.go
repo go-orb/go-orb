@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/go-multierror"
@@ -34,10 +35,10 @@ type Server struct {
 	entrypoints *container.Map[string, Entrypoint]
 }
 
-// New creates a new server.
+// New creates a new server using this Registry.
 //
-//nolint:funlen,gocyclo
-func New(
+//nolint:funlen,gocyclo,gocognit,cyclop
+func (r *Registry) New(
 	name string,
 	version string,
 	configData map[string]any,
@@ -47,7 +48,8 @@ func New(
 ) (Server, error) {
 	cfg := NewConfig(opts...)
 
-	if err := config.Parse(nil, DefaultConfigSection, configData, &cfg); err != nil && !errors.Is(err, config.ErrNoSuchKey) {
+	err := config.Parse(nil, DefaultConfigSection, configData, &cfg)
+	if err != nil && !errors.Is(err, config.ErrNoSuchKey) {
 		return Server{}, err
 	}
 
@@ -55,12 +57,12 @@ func New(
 	mws := []Middleware{}
 
 	for idx, cfgMw := range cfg.Middlewares {
-		pFunc, ok := Middlewares.Get(cfgMw.Plugin)
+		pFunc, ok := r.GetMiddleware(cfgMw.Plugin)
 		if !ok {
 			return Server{}, fmt.Errorf("%w: '%s', did you register it?", ErrUnknownMiddleware, cfgMw.Plugin)
 		}
 
-		mw, err := pFunc(append([]string{DefaultConfigSection}, "middlewares"), strconv.Itoa(idx), configData, logger)
+		mw, err := pFunc([]string{DefaultConfigSection, "middlewares", strconv.Itoa(idx)}, "", configData, logger)
 		if err != nil {
 			return Server{}, err
 		}
@@ -72,7 +74,7 @@ func New(
 	handlers := []RegistrationFunc{}
 
 	for _, k := range cfg.Handlers {
-		h, ok := Handlers.Get(k)
+		h, ok := r.GetHandler(k)
 		if !ok {
 			return Server{}, fmt.Errorf("%w: '%s', did you register it?", ErrUnknownHandler, k)
 		}
@@ -84,12 +86,18 @@ func New(
 	eps := container.NewMap[string, Entrypoint]()
 
 	if len(cfg.functionalEntrypoints) == 0 && len(cfg.Entrypoints) == 0 {
-		cfg.Entrypoints["memory"] = EntrypointConfig{Plugin: "memory", Enabled: true}
-		cfg.Entrypoints["grpcs"] = EntrypointConfig{Plugin: "grpc", Enabled: true}
+		cfg.Entrypoints = map[string]EntrypointConfig{
+			"memory": {Plugin: "memory", Enabled: true},
+			"grpcs":  {Plugin: "grpc", Enabled: true},
+		}
 	}
 
 	for epName, cfgNewEp := range cfg.functionalEntrypoints {
-		newFunc, ok := PluginsNew.Get(cfgNewEp.config().Plugin)
+		if cfgNewEp.config().Codecs == nil && cfg.Codecs != nil {
+			cfgNewEp.config().Codecs = cfg.Codecs
+		}
+
+		newFunc, ok := r.GetPluginNew(cfgNewEp.config().Plugin)
 		if !ok {
 			return Server{}, fmt.Errorf("%w: '%s', did you register it?", ErrUnknownEntrypoint, cfgNewEp.config().Plugin)
 		}
@@ -102,6 +110,7 @@ func New(
 		}
 
 		if !ep.Enabled() {
+			eps.Del(ep.Name())
 			continue
 		}
 
@@ -109,7 +118,7 @@ func New(
 	}
 
 	for epName, cfgEp := range cfg.Entrypoints {
-		pFunc, ok := Plugins.Get(cfgEp.Plugin)
+		pFunc, ok := r.GetPlugin(cfgEp.Plugin)
 		if !ok {
 			return Server{}, fmt.Errorf("%w: '%s', did you register it?", ErrUnknownEntrypoint, cfgEp.Plugin)
 		}
@@ -121,12 +130,18 @@ func New(
 
 		epLogger := logger.With("component", ComponentType, "plugin", cfgEp.Plugin, "entrypoint", epName)
 
-		ep, err := pFunc(name, version, epName, epConfig, epLogger, reg, WithEntrypointMiddlewares(mws...), WithEntrypointHandlers(handlers...))
+		epOpts := []Option{WithEntrypointMiddlewares(mws...), WithEntrypointHandlers(handlers...)}
+		if cfg.Codecs != nil {
+			epOpts = append(epOpts, WithEntrypointCodecs(cfg.Codecs))
+		}
+
+		ep, err := pFunc(name, version, epName, epConfig, epLogger, reg, epOpts...)
 		if err != nil {
 			return Server{}, err
 		}
 
 		if !ep.Enabled() {
+			eps.Del(ep.Name())
 			continue
 		}
 
@@ -140,59 +155,58 @@ func New(
 	return srv, nil
 }
 
-// Provide creates a new server.
-func Provide(
+// Provide creates a new server using this Registry and registers it as a component.
+func (r *Registry) Provide(
 	svcCtx *cli.ServiceContextWithConfig,
 	components *types.Components,
 	logger log.Logger,
 	reg registry.Type,
 	opts ...ConfigOption,
 ) (Server, error) {
-	srv, err := New(svcCtx.Name(), svcCtx.Version(), svcCtx.Config(), logger, reg, opts...)
+	srv, err := r.New(svcCtx.Name(), svcCtx.Version(), svcCtx.Config(), logger, reg, opts...)
 	if err != nil {
 		return Server{}, err
 	}
 
-	// Register the server as a component.
-	err = components.Add(&srv, types.PriorityServer)
-	if err != nil {
-		logger.Warn("while registering server as a component", "error", err)
+	if components != nil {
+		err = components.Add(&srv, types.PriorityServer)
+		if err != nil {
+			logger.Warn("while registering server as a component", "error", err)
+		}
 	}
 
 	return srv, nil
 }
 
-// ProvideNoOpts creates a new server without functional options.
-func ProvideNoOpts(
-	svcCtx *cli.ServiceContextWithConfig,
-	components *types.Components,
-	logger log.Logger,
-	reg registry.Type,
-) (Server, error) {
-	return Provide(svcCtx, components, logger, reg)
-}
-
 // Start will start the HTTP servers on all entrypoints.
 func (s *Server) Start(ctx context.Context) error {
-	if s == nil {
+	if s == nil || s.entrypoints == nil {
 		return errors.New("failed to create server can't start")
 	}
 
-	var gErr error
+	var (
+		gErr    error
+		started []Entrypoint
+	)
 
 	s.entrypoints.Range(func(addr string, entrypoint Entrypoint) bool {
-		if err := entrypoint.Start(ctx); err != nil {
-			// Stop any started entrypoints before returning error to give them a chance
-			// to free up resources.
-			ctx, cancel := context.WithTimeout(ctx, time.Second*5)
+		err := entrypoint.Start(ctx)
+		if err != nil {
+			// Stop any already-started entrypoints before returning error to give them
+			// a chance to free up resources, even if ctx was already canceled.
+			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second*5)
 			defer cancel()
 
-			_ = s.Stop(ctx) //nolint:errcheck
+			for _, ep := range started {
+				_ = ep.Stop(stopCtx) //nolint:errcheck
+			}
 
-			gErr = multierror.Append(err, fmt.Errorf("start entrypoint (%s): %w", addr, err))
+			gErr = multierror.Append(gErr, fmt.Errorf("start entrypoint (%s): %w", addr, err))
 
 			return false
 		}
+
+		started = append(started, entrypoint)
 
 		return true
 	})
@@ -202,28 +216,34 @@ func (s *Server) Start(ctx context.Context) error {
 
 // Stop will stop the servers on all entrypoints and close the listeners.
 func (s *Server) Stop(ctx context.Context) error {
-	if s == nil {
+	if s == nil || s.entrypoints == nil {
 		return errors.New("failed to create server can't stop")
 	}
 
 	errChan := make(chan error, s.entrypoints.Len())
 
-	// Stop all servers.
-	s.entrypoints.Range(func(_ string, e Entrypoint) bool {
-		errChan <- e.Stop(ctx)
+	var wg sync.WaitGroup
+
+	// Stop all servers in parallel, they all share the deadline of ctx.
+	s.entrypoints.Range(func(name string, e Entrypoint) bool {
+		wg.Go(func() {
+			nerr := e.Stop(ctx)
+			if nerr != nil {
+				errChan <- fmt.Errorf("stop entrypoint (%s): %w", name, nerr)
+			}
+		})
 
 		return true
 	})
 
+	wg.Wait()
+	close(errChan)
+
 	var err error
 
-	for i := 0; i < s.entrypoints.Len(); i++ {
-		if nerr := <-errChan; nerr != nil {
-			err = multierror.Append(err, fmt.Errorf("stop entrypoint: %w", nerr))
-		}
+	for nerr := range errChan {
+		err = multierror.Append(err, nerr)
 	}
-
-	close(errChan)
 
 	return err
 }
@@ -235,6 +255,10 @@ func (s *Server) GetEntrypoints() *container.Map[string, Entrypoint] {
 
 // GetEntrypoint returns the requested entrypoint, if present.
 func (s *Server) GetEntrypoint(name string) (Entrypoint, error) {
+	if s == nil || s.entrypoints == nil {
+		return nil, errors.New("requested entrypoint was not found")
+	}
+
 	e, ok := s.entrypoints.Get(name)
 	if !ok {
 		return nil, errors.New("requested entrypoint was not found")
@@ -248,7 +272,7 @@ func (s *Server) Type() string {
 	return ComponentType
 }
 
-// String is no-op.
+// String returns the component plugin name.
 func (s *Server) String() string {
-	return ""
+	return ComponentType
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -21,7 +22,7 @@ var (
 	ErrInvalidIP = errors.New("invalid IP provided")
 )
 
-var ipRe = regexp.MustCompile(`^(?:[0-9]{1,3}\.){3}[0-9]{1,3}`)
+var ipRe = regexp.MustCompile(`^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$`)
 
 // GetAddress will validate the address if one is provided, otherwise it will
 // return an interface and port to listen on.
@@ -37,7 +38,8 @@ func GetAddress(addr string) (string, error) {
 	port := "0"
 
 	if len(addr) > 0 {
-		if err := ValidateAddress(addr); err != nil {
+		err := ValidateAddress(addr)
+		if err != nil {
 			return addr, err
 		}
 
@@ -49,7 +51,7 @@ func GetAddress(addr string) (string, error) {
 		return addr, err
 	}
 
-	return host + ":" + port, nil
+	return net.JoinHostPort(host, port), nil
 }
 
 // ValidateAddress will do basic validation on an address string.
@@ -124,6 +126,10 @@ func Extract(addr string) (string, error) {
 	}
 
 	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+
 		ifaceAddrs, err := iface.Addrs()
 		if err != nil {
 			// ignore error, interface can disappear from system
@@ -167,6 +173,7 @@ func IPs() []string {
 
 		for _, addr := range addrs {
 			var ip net.IP
+
 			switch v := addr.(type) {
 			case *net.IPNet:
 				ip = v.IP
@@ -196,12 +203,17 @@ func FindIP(addresses []net.Addr) (net.IP, error) {
 
 	for _, rawAddr := range addresses {
 		var myIP net.IP
+
 		switch addr := rawAddr.(type) {
 		case *net.IPAddr:
 			myIP = addr.IP
 		case *net.IPNet:
 			myIP = addr.IP
 		default:
+			continue
+		}
+
+		if myIP == nil || myIP.IsUnspecified() || myIP.IsLinkLocalUnicast() || myIP.IsLinkLocalMulticast() {
 			continue
 		}
 
@@ -246,30 +258,32 @@ func IsLocal(addr string) bool {
 		addr = host
 	}
 
+	addr = strings.TrimSuffix(strings.TrimPrefix(addr, "["), "]")
+
 	if addr == "localhost" {
 		return true
 	}
 
-	// Check against all local ips
-	for _, ip := range IPs() {
-		if addr == ip {
-			return true
-		}
+	if ip := net.ParseIP(addr); ip != nil {
+		addr = ip.String()
 	}
 
-	return false
+	// Check against all local ips
+	return slices.Contains(IPs(), addr)
 }
 
 // HostPort formats addr and port suitable for dial.
 func HostPort(addr string, port any) string {
+	rawHost := strings.TrimSuffix(strings.TrimPrefix(addr, "["), "]")
 	host := addr
-	if strings.Count(addr, ":") > 0 {
+
+	if strings.Contains(addr, ":") && (!strings.HasPrefix(addr, "[") || !strings.HasSuffix(addr, "]")) {
 		host = fmt.Sprintf("[%s]", addr)
 	}
 	// when port is blank or 0, host is a queue name
 	if v, ok := port.(string); ok && v == "" {
 		return host
-	} else if v, ok := port.(int); ok && v == 0 && net.ParseIP(host) == nil {
+	} else if v, ok := port.(int); ok && v == 0 && net.ParseIP(rawHost) == nil {
 		return host
 	}
 

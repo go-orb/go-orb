@@ -5,7 +5,6 @@ import (
 
 	"github.com/go-orb/go-orb/log"
 	"github.com/go-orb/go-orb/types"
-	"github.com/go-orb/go-orb/util/container"
 )
 
 // MiddlewareCallHandler is the Handler for unary RPC Calls.
@@ -29,8 +28,3 @@ type MiddlewareProvider func(
 	configData map[string]any,
 	logger log.Logger,
 ) (Middleware, error)
-
-var (
-	// Middlewares is the map of Middlewares available for servers.
-	Middlewares = container.NewSafeMap[string, MiddlewareProvider]() //nolint:gochecknoglobals
-)

@@ -1,7 +1,10 @@
 // Package slicemap provides simple slice & map utility functions.
 package slicemap
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
 // Unsigned contains a list of unsigned types.
 type Unsigned interface {
@@ -30,13 +33,7 @@ type Ordered interface {
 
 // In check if query is an element of the list.
 func In[T Ordered](s []T, query T) bool {
-	for _, element := range s {
-		if element == query {
-			return true
-		}
-	}
-
-	return false
+	return slices.Contains(s, query)
 }
 
 // Lookup takes a map and will return a nested key.
@@ -68,32 +65,44 @@ func SetValue(data map[string]any, path []string, value any) {
 			return
 		}
 
-		// If key empty assign empty map.
-		temp, ok := data[key]
-		if !ok {
-			data[key] = map[string]any{}
+		next, ok := data[key].(map[string]any)
+		if !ok || next == nil {
+			next = map[string]any{}
+			data[key] = next
 		}
 
-		// Overwrite value if of a different type.
-		if _, ok := temp.(map[string]any); !ok {
-			data[key] = map[string]any{}
+		data = next
+	}
+}
+
+func copyValue(v any) any {
+	switch tv := v.(type) {
+	case map[string]any:
+		return CopyMap(tv)
+	case []any:
+		cp := make([]any, len(tv))
+		for i, elem := range tv {
+			cp[i] = copyValue(elem)
 		}
 
-		data = data[key].(map[string]any) //nolint:errcheck
+		return cp
+	case []string:
+		return slices.Clone(tv)
+	default:
+		return v
 	}
 }
 
 // CopyMap makes a deep copy of a map.
 func CopyMap(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+
 	cp := make(map[string]any, len(m))
 
 	for k, v := range m {
-		vm, ok := v.(map[string]any)
-		if ok {
-			cp[k] = CopyMap(vm)
-		} else {
-			cp[k] = v
-		}
+		cp[k] = copyValue(v)
 	}
 
 	return cp

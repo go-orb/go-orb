@@ -1,5 +1,7 @@
 package kvstore
 
+import "github.com/go-orb/go-orb/codecs"
+
 //nolint:gochecknoglobals
 var (
 	// DefaultConfigSection is the section in the config to use.
@@ -34,11 +36,9 @@ type Config struct {
 
 	// Table is analogous to a table in database backends or a key prefix in KV backends
 	Table string `json:"table,omitempty" yaml:"table,omitempty"`
-}
 
-// config returns the config.
-func (c *Config) config() *Config {
-	return c
+	// Codecs resolves codecs for encoding/decoding stored values.
+	Codecs codecs.Resolver `json:"-" yaml:"-"`
 }
 
 // NewConfig creates a config to use with a registry.
@@ -53,6 +53,11 @@ func NewConfig(opts ...Option) Config {
 	}
 
 	return cfg
+}
+
+// config returns the config.
+func (c *Config) config() *Config {
+	return c
 }
 
 // WithPlugin set the client implementation to use.
@@ -76,5 +81,13 @@ func WithTable(t string) Option {
 	return func(cfg ConfigType) {
 		c := cfg.config()
 		c.Table = t
+	}
+}
+
+// WithCodecs sets the codec resolver used by the kvstore.
+func WithCodecs(r codecs.Resolver) Option {
+	return func(cfg ConfigType) {
+		c := cfg.config()
+		c.Codecs = r
 	}
 }

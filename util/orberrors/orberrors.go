@@ -3,6 +3,7 @@ package orberrors
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,10 +11,57 @@ import (
 )
 
 // Error is the orb error, it contain's a "Code" additional to the Message.
+//
+// Wrapped is excluded from the struct tags on purpose, an `error` can neither be
+// marshaled nor unmarshaled in a meaningful way; MarshalJSON and UnmarshalJSON
+// below transport it as a plain string instead.
 type Error struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
-	Wrapped error  `json:"wrapped"`
+	Wrapped error  `json:"-"`
+}
+
+// jsonError is the wire format of Error.
+type jsonError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Wrapped string `json:"wrapped,omitempty"`
+}
+
+// MarshalJSON implements json.Marshaler, it renders the wrapped error as a string.
+func (e *Error) MarshalJSON() ([]byte, error) {
+	if e == nil {
+		return []byte("null"), nil
+	}
+
+	tmp := jsonError{Code: e.Code, Message: e.Message}
+	if e.Wrapped != nil {
+		tmp.Wrapped = e.Wrapped.Error()
+	}
+
+	return json.Marshal(tmp)
+}
+
+// UnmarshalJSON implements json.Unmarshaler, a wrapped error is restored as a
+// plain error carrying the transported message.
+func (e *Error) UnmarshalJSON(data []byte) error {
+	var tmp jsonError
+
+	err := json.Unmarshal(data, &tmp)
+	if err != nil {
+		return err
+	}
+
+	e.Code = tmp.Code
+	e.Message = tmp.Message
+
+	if tmp.Wrapped != "" {
+		e.Wrapped = errors.New(tmp.Wrapped)
+	} else {
+		e.Wrapped = nil
+	}
+
+	return nil
 }
 
 func (e *Error) Error() string {
@@ -86,11 +134,14 @@ func (e *Error) Unwrap() error {
 	return e.Wrapped
 }
 
-// Is returns if the given error is an (orb)Error.
+// Is returns if the given error is an (orb)Error with the same code and message.
 func (e *Error) Is(err error) bool {
-	orberr, ok := err.(*Error)
+	if e == nil {
+		return err == nil
+	}
 
-	if !ok {
+	orberr, ok := err.(*Error)
+	if !ok || orberr == nil {
 		return false
 	}
 
@@ -105,30 +156,45 @@ func New(code int, message string) *Error {
 	}
 }
 
+// StatusClientClosedRequest is the non-standard nginx status code for a request
+// canceled by the client, there's no net/http constant for it.
+const StatusClientClosedRequest = 499
+
 // newHTTP creates the HTTP error from the given code.
 func newHTTP(code int) *Error {
+	message := strings.ToLower(http.StatusText(code))
+	if message == "" {
+		if code == StatusClientClosedRequest {
+			message = "client closed request"
+		} else {
+			message = fmt.Sprintf("status %d", code)
+		}
+	}
+
 	return &Error{
 		Code:    code,
-		Message: strings.ToLower(http.StatusText(code)),
+		Message: message,
 	}
 }
 
 // HTTP returns an orb error with the given status code and a static message.
 func HTTP(code int) *Error {
 	switch code {
-	case 503:
+	case http.StatusServiceUnavailable:
 		return ErrUnavailable
-	case 501:
+	case http.StatusNotImplemented:
 		return ErrNotImplemented
-	case 500:
+	case http.StatusInternalServerError:
 		return ErrInternalServerError
-	case 499:
+	case StatusClientClosedRequest:
 		return ErrCanceled
-	case 401:
+	case http.StatusUnauthorized:
 		return ErrUnauthorized
-	case 408:
+	case http.StatusNotFound:
+		return ErrNotFound
+	case http.StatusRequestTimeout:
 		return ErrRequestTimeout
-	case 400:
+	case http.StatusBadRequest:
 		return ErrBadRequest
 	default:
 		return newHTTP(code)
@@ -148,8 +214,12 @@ func From(err error) *Error {
 		return orbErr
 	}
 
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.DeadlineExceeded) {
 		return ErrRequestTimeout.Wrap(err)
+	}
+
+	if errors.Is(err, context.Canceled) {
+		return ErrCanceled.Wrap(err)
 	}
 
 	// Else make a copy.
@@ -164,21 +234,21 @@ func From(err error) *Error {
 func As(err error) (*Error, bool) {
 	var orbe *Error
 
-	if errors.As(err, &orbe) {
+	if errors.As(err, &orbe) && orbe != nil {
 		return orbe, true
 	}
 
-	return orbe, false
+	return nil, false
 }
 
 // A list of default errors.
 var (
-	ErrBadRequest          = newHTTP(http.StatusBadRequest)     // 400
-	ErrUnauthorized        = newHTTP(http.StatusUnauthorized)   // 401
-	ErrNotFound            = newHTTP(http.StatusNotFound)       // 404
-	ErrRequestTimeout      = newHTTP(http.StatusRequestTimeout) // 408
-	ErrCanceled            = newHTTP(499)
-	ErrUnimplemented       = newHTTP(http.StatusInternalServerError) // 500
+	ErrBadRequest          = newHTTP(http.StatusBadRequest)          // 400
+	ErrUnauthorized        = newHTTP(http.StatusUnauthorized)        // 401
+	ErrNotFound            = newHTTP(http.StatusNotFound)            // 404
+	ErrRequestTimeout      = newHTTP(http.StatusRequestTimeout)      // 408
+	ErrCanceled            = newHTTP(StatusClientClosedRequest)      // 499
+	ErrUnimplemented       = newHTTP(http.StatusNotImplemented)      // 501
 	ErrNotImplemented      = newHTTP(http.StatusNotImplemented)      // 501
 	ErrUnavailable         = newHTTP(http.StatusServiceUnavailable)  // 503
 	ErrInternalServerError = newHTTP(http.StatusInternalServerError) // 500

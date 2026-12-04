@@ -53,10 +53,8 @@ type Type struct {
 	Metrics
 }
 
-// Provide is the metrics provider for wire.
-// It parses the config from "configs", fetches the "Plugin" from the config and
-// then forwards all it's arguments to the factory which it get's from "Plugins".
-func Provide(
+// Provide creates a metrics instance using this Registry and registers it as a component.
+func (r *Registry) Provide(
 	svcCtx *cli.ServiceContextWithConfig,
 	components *types.Components,
 	logger log.Logger,
@@ -64,7 +62,8 @@ func Provide(
 ) (Type, error) {
 	cfg := NewConfig(opts...)
 
-	if err := config.Parse(nil, DefaultConfigSection, svcCtx.Config(), &cfg); err != nil && !errors.Is(err, config.ErrNoSuchKey) {
+	err := config.Parse(nil, DefaultConfigSection, svcCtx.Config(), cfg)
+	if err != nil && !errors.Is(err, config.ErrNoSuchKey) {
 		return Type{}, err
 	}
 
@@ -75,9 +74,9 @@ func Provide(
 
 	logger.Debug("Metrics", "plugin", cfg.Plugin)
 
-	provider, ok := Plugins.Get(cfg.Plugin)
+	provider, ok := r.Get(cfg.Plugin)
 	if !ok {
-		return Type{}, fmt.Errorf("Metrics plugin '%s' not found, did you import it?", cfg.Plugin)
+		return Type{}, fmt.Errorf("Metrics plugin '%s' not found, did you register it?", cfg.Plugin)
 	}
 
 	// Configure the logger.
@@ -93,10 +92,11 @@ func Provide(
 		return Type{}, err
 	}
 
-	// Register metrics as a component.
-	err = components.Add(&instance, types.PriorityMetrics)
-	if err != nil {
-		logger.Warn("while registering metrics as a component", "error", err)
+	if components != nil {
+		err = components.Add(&instance, types.PriorityMetrics)
+		if err != nil {
+			logger.Warn("while registering metrics as a component", "error", err)
+		}
 	}
 
 	return instance, nil

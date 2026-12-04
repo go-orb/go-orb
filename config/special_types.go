@@ -1,10 +1,10 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/url"
-	"strings"
 	"time"
 )
 
@@ -19,13 +19,16 @@ func (d Duration) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements the json.Unmarshaler interface.
 func (d *Duration) UnmarshalJSON(b []byte) error {
-	var v interface{}
+	var v any
 
-	if err := json.Unmarshal(b, &v); err != nil {
+	err := json.Unmarshal(b, &v)
+	if err != nil {
 		return err
 	}
 
 	switch value := v.(type) {
+	case nil:
+		return nil
 	case float64:
 		*d = Duration(time.Duration(value))
 
@@ -45,9 +48,19 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 }
 
 // URL represents a URL in JSON.
-type URL struct {
+type URL struct { //nolint:recvcheck // MarshalJSON uses value receiver so value-typed struct fields marshal properly.
 	// URL is the underlying URL.
 	*url.URL
+}
+
+// NewURL creates a new `json` URL.
+func NewURL(s string) (*URL, error) {
+	u, err := url.Parse(s)
+	if err != nil {
+		return nil, err
+	}
+
+	return &URL{URL: u}, nil
 }
 
 // String returns the string representation of the JSONURL.
@@ -68,19 +81,21 @@ func (j *URL) Copy() (*URL, error) {
 	return NewURL(j.URL.String())
 }
 
-// NewURL creates a new `json` URL.
-func NewURL(s string) (*URL, error) {
-	u, err := url.Parse(s)
-	if err != nil {
-		return nil, err
-	}
-
-	return &URL{URL: u}, nil
-}
-
 // UnmarshalJSON unmarshals the JURL from JSON.
 func (j *URL) UnmarshalJSON(data []byte) error {
-	u, err := url.Parse(strings.Trim(string(data), `"`))
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		j.URL = nil
+		return nil
+	}
+
+	var raw string
+
+	err := json.Unmarshal(data, &raw)
+	if err != nil {
+		return err
+	}
+
+	u, err := url.Parse(raw)
 	if err != nil {
 		return err
 	}
@@ -91,10 +106,10 @@ func (j *URL) UnmarshalJSON(data []byte) error {
 }
 
 // MarshalJSON marshals the JURL to JSON.
-func (j *URL) MarshalJSON() ([]byte, error) {
-	if j == nil || j.URL == nil {
-		return nil, nil
+func (j URL) MarshalJSON() ([]byte, error) {
+	if j.URL == nil {
+		return []byte("null"), nil
 	}
 
-	return []byte(`"` + j.URL.String() + `"`), nil
+	return json.Marshal(j.URL.String())
 }

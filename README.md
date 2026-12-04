@@ -2,7 +2,7 @@
 
 Go Orb is a framework for distributed systems development, it can be seen as the successor of [go-micro.dev/v4](https://github.com/go-micro/go-micro).
 
-The core of go-orb has been completely refactored, to support the removal of reflect and introduction of wire.
+The core of go-orb has been completely refactored to remove reflection, eliminate global plugin state, and use explicit, interface-coupled Go wiring.
 
 ## BETA Status
 
@@ -39,14 +39,13 @@ Please see the [examples](https://github.com/go-orb/examples) repo.
 
 ## :rocket: What's new since forking from go-micro v4
 
-### Use of [wire](https://github.com/go-orb/wire)
+### Explicit wiring & instance-scoped registries
 
-With wire we gain:
+Instead of code-generated DI or `func init()` globals, go-orb uses plain Go constructors and thread-safe, instance-scoped registries coupled through narrow interfaces:
 
-- compile-time safety
-- no more globals
-
-It was the main reason for starting orb, wire allows us to decouple the components and plugins.
+- compile-time safety with zero code generation
+- no global plugin maps or hidden `init()` side effects
+- full test isolation across concurrent tests and monolith services
 
 ### No more reflect
 

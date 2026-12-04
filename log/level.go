@@ -66,6 +66,10 @@ func stringToSlogLevel(l string) slog.Level {
 	case "FATAL":
 		return LevelFatal
 	default:
+		if strings.EqualFold(l, DefaultLevel) {
+			return LevelInfo
+		}
+
 		return stringToSlogLevel(DefaultLevel)
 	}
 }

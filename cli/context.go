@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
 )
@@ -11,11 +12,15 @@ import (
 // MainActionName is the name of the "main" action.
 const MainActionName = "__main"
 
+const configFlagName = "config"
+
 func configureCommands(appContext *AppContext, commands []*Command, previousCommands []string) {
 	for _, c := range commands {
+		cmdPath := append(slices.Clip(previousCommands), c.Name)
+
 		if !c.NoAction {
 			c.InternalAction = func() error {
-				appContext.SelectedCommand = append(previousCommands, c.Name) //nolint:gocritic
+				appContext.SelectedCommand = slices.Clone(cmdPath)
 				appContext.SelectedService = c.Service
 
 				return nil
@@ -23,7 +28,7 @@ func configureCommands(appContext *AppContext, commands []*Command, previousComm
 		}
 
 		if c.Subcommands != nil {
-			configureCommands(appContext, c.Subcommands, append(previousCommands, c.Name))
+			configureCommands(appContext, c.Subcommands, cmdPath)
 		}
 	}
 }
@@ -38,28 +43,6 @@ type AppContext struct {
 
 	Context       context.Context
 	StopWaitGroup *sync.WaitGroup
-}
-
-// App returns the application.
-func (c *AppContext) App() *App {
-	return c.app
-}
-
-// Name returns the name of the application.
-func (c *AppContext) Name() string {
-	return c.app.Name
-}
-
-// Version returns the version of the application.
-func (c *AppContext) Version() string {
-	return c.app.Version
-}
-
-// ExitGracefully exits the application gracefully.
-func (c *AppContext) ExitGracefully(exitCode int) {
-	c.cancelFunc()
-	c.StopWaitGroup.Wait()
-	os.Exit(exitCode)
 }
 
 // NewAppContext creates a new Application context.
@@ -85,7 +68,7 @@ func NewAppContext(app *App) *AppContext {
 
 	if !app.NoGlobalConfig {
 		app.Flags = append(app.Flags, &Flag{
-			Name:    "config",
+			Name:    configFlagName,
 			Usage:   "Config file(s)",
 			Default: []string{},
 			EnvVars: []string{"CONFIG"},
@@ -99,11 +82,52 @@ func NewAppContext(app *App) *AppContext {
 	return appContext
 }
 
+// App returns the application.
+func (c *AppContext) App() *App {
+	return c.app
+}
+
+// Name returns the name of the application.
+func (c *AppContext) Name() string {
+	return c.app.Name
+}
+
+// Version returns the version of the application.
+func (c *AppContext) Version() string {
+	return c.app.Version
+}
+
+// Close cancels the signal notification context without exiting the process.
+func (c *AppContext) Close() {
+	c.cancelFunc()
+}
+
+// ExitGracefully exits the application gracefully.
+func (c *AppContext) ExitGracefully(exitCode int) {
+	c.cancelFunc()
+	c.StopWaitGroup.Wait()
+	os.Exit(exitCode)
+}
+
 // ServiceContext holds the service state.
 type ServiceContext struct {
 	appContext *AppContext
 	name       string
 	version    string
+}
+
+// NewServiceContext creates a new Service context for the given service.
+func NewServiceContext(appContext *AppContext, name string, version string) *ServiceContext {
+	return &ServiceContext{
+		appContext: appContext,
+		name:       name,
+		version:    version,
+	}
+}
+
+// AppContext returns the underlying application context.
+func (c *ServiceContext) AppContext() *AppContext {
+	return c.appContext
 }
 
 // App returns the application.
@@ -146,24 +170,11 @@ func (c *ServiceContext) ExitAppGracefully(exitCode int) {
 	c.appContext.ExitGracefully(exitCode)
 }
 
-// NewServiceContext creates a new Service context for the given service.
-func NewServiceContext(appContext *AppContext, name string, version string) *ServiceContext {
-	return &ServiceContext{
-		appContext: appContext,
-		name:       name,
-		version:    version,
-	}
-}
-
 // ServiceContextWithConfig is a ServiceContext with a config.
 type ServiceContextWithConfig struct {
 	*ServiceContext
-	configData map[string]any
-}
 
-// Config returns the configuration of the service.
-func (c *ServiceContextWithConfig) Config() map[string]any {
-	return c.configData
+	configData map[string]any
 }
 
 // NewServiceContextWithConfig creates a new Service context for the given service with config.
@@ -172,4 +183,9 @@ func NewServiceContextWithConfig(appContext *AppContext, name string, version st
 		ServiceContext: NewServiceContext(appContext, name, version),
 		configData:     configData,
 	}
+}
+
+// Config returns the configuration of the service.
+func (c *ServiceContextWithConfig) Config() map[string]any {
+	return c.configData
 }

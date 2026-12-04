@@ -3,6 +3,7 @@ package registry
 import (
 	"time"
 
+	"github.com/go-orb/go-orb/codecs"
 	"github.com/go-orb/go-orb/config"
 )
 
@@ -52,10 +53,7 @@ type ConfigType interface {
 type Config struct {
 	Plugin  string          `json:"plugin,omitempty"  yaml:"plugin,omitempty"`
 	Timeout config.Duration `json:"timeout,omitempty" yaml:"timeout,omitempty"`
-}
-
-func (c *Config) config() *Config {
-	return c
+	Codecs  codecs.Resolver `json:"-"                 yaml:"-"`
 }
 
 // WithPlugin set the implementation to use.
@@ -74,6 +72,14 @@ func WithTimeout(n time.Duration) Option {
 	}
 }
 
+// WithCodecs sets the codec resolver used by registry plugins that serialize metadata.
+func WithCodecs(r codecs.Resolver) Option {
+	return func(cfg ConfigType) {
+		c := cfg.config()
+		c.Codecs = r
+	}
+}
+
 // NewConfig creates a config to use with a registry.
 func NewConfig(opts ...Option) Config {
 	cfg := Config{
@@ -87,4 +93,7 @@ func NewConfig(opts ...Option) Config {
 	}
 
 	return cfg
+}
+func (c *Config) config() *Config {
+	return c
 }

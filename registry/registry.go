@@ -18,7 +18,7 @@ import (
 
 // isValidChar checks if a character is valid for a service name.
 //
-// lowercase ascii characters, numbers, hyphens, plus sign and periods are allowed.
+// ascii letters, numbers, hyphens, plus sign and periods are allowed.
 func isValidChar(c byte) bool {
 	if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c == '-') || (c == '.') || (c == '+') {
 		return true
@@ -27,9 +27,11 @@ func isValidChar(c byte) bool {
 	return false
 }
 
+// isValidNameText checks every byte, ranging over the string would hand
+// isValidChar a truncated rune ('\u016e' would pass as 'n').
 func isValidNameText(s string) bool {
-	for _, c := range s {
-		if !isValidChar(byte(c)) {
+	for i := 0; i < len(s); i++ {
+		if !isValidChar(s[i]) {
 			return false
 		}
 	}
@@ -82,7 +84,7 @@ type ServiceNode struct {
 
 // Valid checks if a serviceNode has a valid namespace, region, and name.
 //
-// lowercase ascii characters, numbers, hyphens, and periods are allowed.
+// ascii letters, numbers, hyphens, plus signs and periods are allowed.
 func (r ServiceNode) Valid() error {
 	if r.Name == "" {
 		return orberrors.ErrBadRequest.WrapNew("service name must not be empty")
@@ -155,8 +157,8 @@ type Type struct {
 	Registry
 }
 
-// New creates a new registry without side-effects.
-func New(
+// New creates a new registry without side-effects using this Factory.
+func (f *Factory) New(
 	configData map[string]any,
 	components *types.Components,
 	logger log.Logger,
@@ -164,7 +166,8 @@ func New(
 ) (Type, error) {
 	cfg := NewConfig(opts...)
 
-	if err := config.Parse(nil, DefaultConfigSection, configData, &cfg); err != nil && !errors.Is(err, config.ErrNoSuchKey) {
+	err := config.Parse(nil, DefaultConfigSection, configData, &cfg)
+	if err != nil && !errors.Is(err, config.ErrNoSuchKey) {
 		return Type{}, err
 	}
 
@@ -175,9 +178,9 @@ func New(
 
 	logger.Debug("Registry", "plugin", cfg.Plugin)
 
-	provider, ok := Plugins.Get(cfg.Plugin)
+	provider, ok := f.Get(cfg.Plugin)
 	if !ok {
-		return Type{}, fmt.Errorf("Registry plugin '%s' not found, did you import it?", cfg.Plugin)
+		return Type{}, fmt.Errorf("Registry plugin '%s' not found, did you register it?", cfg.Plugin)
 	}
 
 	// Configure the logger.
@@ -193,37 +196,27 @@ func New(
 		return Type{}, err
 	}
 
-	return Type{Registry: instance}, nil
+	return instance, nil
 }
 
-// Provide is the registry provider for wire.
-// It parses the config from "configs", fetches the "Plugin" from the config and
-// then forwards all it's arguments to the factory which it get's from "Plugins".
-func Provide(
+// Provide creates a registry using this Factory and registers it as a component.
+func (f *Factory) Provide(
 	svcCtx *cli.ServiceContextWithConfig,
 	components *types.Components,
 	logger log.Logger,
 	opts ...Option,
 ) (Type, error) {
-	reg, err := New(svcCtx.Config(), components, logger, opts...)
+	reg, err := f.New(svcCtx.Config(), components, logger, opts...)
 	if err != nil {
 		return Type{}, err
 	}
 
-	// Register the registry as a component.
-	err = components.Add(&reg, types.PriorityRegistry)
-	if err != nil {
-		logger.Warn("while registering registry as a component", "error", err)
+	if components != nil {
+		err = components.Add(&reg, types.PriorityRegistry)
+		if err != nil {
+			logger.Warn("while registering registry as a component", "error", err)
+		}
 	}
 
 	return reg, nil
-}
-
-// ProvideNoOpts is the registry provider for wire without options.
-func ProvideNoOpts(
-	svcCtx *cli.ServiceContextWithConfig,
-	components *types.Components,
-	logger log.Logger,
-) (Type, error) {
-	return Provide(svcCtx, components, logger)
 }

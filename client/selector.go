@@ -3,6 +3,8 @@ package client
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"fmt"
 	"math/big"
 
 	"github.com/go-orb/go-orb/registry"
@@ -15,12 +17,19 @@ type SelectorFunc func(
 	nodes []registry.ServiceNode,
 ) (registry.ServiceNode, error)
 
+// ErrNoNodes happens when a selector gets an empty node list.
+var ErrNoNodes = errors.New("no nodes available to select from")
+
 // SelectRandomNode selects a random node.
 func SelectRandomNode(
 	_ context.Context,
-	_ string,
+	service string,
 	nodes []registry.ServiceNode,
 ) (registry.ServiceNode, error) {
+	if len(nodes) == 0 {
+		return registry.ServiceNode{}, fmt.Errorf("%w: %s", ErrNoNodes, service)
+	}
+
 	rInt, err := rand.Int(rand.Reader, big.NewInt(int64(len(nodes))))
 	if err != nil {
 		return registry.ServiceNode{}, err

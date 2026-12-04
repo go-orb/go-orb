@@ -5,7 +5,6 @@ import (
 
 	"github.com/go-orb/go-orb/log"
 	"github.com/go-orb/go-orb/types"
-	"github.com/go-orb/go-orb/util/container"
 )
 
 // MiddlewareComponentType is returned when you call SomeMiddleware.Type().
@@ -31,7 +30,7 @@ type Middleware interface {
 // MiddlewareFactory is used to create a new client Middleware.
 type MiddlewareFactory func(config map[string]any, client Type, logger log.Logger) (Middleware, error)
 
-// Middlewares contains a map of all available middlewares.
-//
-//nolint:gochecknoglobals
-var Middlewares = container.NewMap[string, MiddlewareFactory]()
+// MiddlewareResolver resolves client middleware factories by name.
+type MiddlewareResolver interface {
+	GetMiddleware(name string) (MiddlewareFactory, bool)
+}

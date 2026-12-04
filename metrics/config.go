@@ -46,10 +46,6 @@ type Config struct {
 	FilterDefault   bool     // Whether to allow metrics by default
 }
 
-func (c *Config) config() *Config {
-	return c
-}
-
 // NewConfig creates a new config with the defaults and applys opts on top.
 func NewConfig(opts ...Option) *Config {
 	cfg := &Config{
@@ -72,11 +68,14 @@ func NewConfig(opts ...Option) *Config {
 		// Try to get the hostname
 		name, err := os.Hostname()
 		if err != nil {
-			log.Error("While getting the hostname", err)
+			log.Error("While getting the hostname", "error", err)
 		} else {
 			cfg.Hostname = name
 		}
 	}
 
 	return cfg
+}
+func (c *Config) config() *Config {
+	return c
 }

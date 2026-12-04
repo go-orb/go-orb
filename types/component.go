@@ -42,8 +42,3 @@ type Components = container.PriorityList[Component]
 func NewComponents() *Components {
 	return container.NewPriorityList[Component]()
 }
-
-// ProvideComponents is a wire injector for fresh components.
-func ProvideComponents() (*Components, error) {
-	return container.NewPriorityList[Component](), nil
-}

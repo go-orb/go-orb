@@ -39,10 +39,6 @@ type Config struct {
 	Fields map[string]any `json:"fields,omitempty" yaml:"fields,omitempty"`
 }
 
-func (c *Config) config() *Config {
-	return c
-}
-
 // NewConfig creates a new config with the defaults and applys opts on top.
 func NewConfig(opts ...Option) Config {
 	cfg := Config{
@@ -57,11 +53,15 @@ func NewConfig(opts ...Option) Config {
 
 	return cfg
 }
+func (c *Config) config() *Config {
+	return c
+}
 
 // WithLevel sets the log level to user.
 func WithLevel[T slog.Level | string](n T) Option {
 	return func(cfg ConfigType) {
 		c := cfg.config()
+
 		switch t := any(n).(type) {
 		case slog.Level:
 			c.Level = slogLevelToString(t)

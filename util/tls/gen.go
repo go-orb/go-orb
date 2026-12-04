@@ -37,7 +37,7 @@ func LoadTLSConfig(certFile, keyFile string) (*tls.Config, error) {
 
 // GenTLSConfig creates a self signed certificate and returns it in a TSL config.
 func GenTLSConfig(addr ...string) (*tls.Config, error) {
-	hosts := make([]string, len(addr))
+	hosts := make([]string, 0, len(addr))
 
 	for _, addr := range addr {
 		host, _, err := net.SplitHostPort(addr)
@@ -45,7 +45,9 @@ func GenTLSConfig(addr ...string) (*tls.Config, error) {
 			return nil, err
 		}
 
-		hosts = append(hosts, host)
+		if host != "" {
+			hosts = append(hosts, host)
+		}
 	}
 
 	// Generate a certificate
@@ -59,7 +61,7 @@ func GenTLSConfig(addr ...string) (*tls.Config, error) {
 		Certificates: []tls.Certificate{cert},
 		RootCAs:      certPool,
 		MinVersion:   tls.VersionTLS13,
-		NextProtos:   []string{"h1", "http/1.1"},
+		NextProtos:   []string{"h2", "http/1.1"},
 	}
 
 	return &config, nil
@@ -74,7 +76,12 @@ func CertificateQuic() (tls.Certificate, error) {
 		return tls.Certificate{}, err
 	}
 
-	template := x509.Certificate{SerialNumber: big.NewInt(1)}
+	notBefore := time.Now()
+	template := x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    notBefore,
+		NotAfter:     notBefore.Add(time.Hour * 24 * 365),
+	}
 
 	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &key.PublicKey, key)
 	if err != nil {
@@ -107,20 +114,21 @@ func Certificate(host ...string) (tls.Certificate, *x509.CertPool, error) {
 	}
 
 	template := x509.Certificate{
-		SerialNumber: serialNumber,
-		Subject: pkix.Name{
-			Organization: []string{"Acme Co"},
-		},
-		NotBefore: notBefore,
-		NotAfter:  notAfter,
-		Version:   3,
-
+		SerialNumber:          serialNumber,
+		Subject:               pkix.Name{Organization: []string{"Acme Co"}},
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
+		Version:               3,
 		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 	}
 
 	for _, h := range host {
+		if h == "" {
+			continue
+		}
+
 		if ip := net.ParseIP(h); ip != nil {
 			template.IPAddresses = append(template.IPAddresses, ip)
 		} else {
@@ -138,7 +146,9 @@ func Certificate(host ...string) (tls.Certificate, *x509.CertPool, error) {
 
 	// Create public key
 	certOut := bytes.NewBuffer(nil)
-	if err = pem.Encode(certOut, &pem.Block{Type: "CERTIFICATE", Bytes: derBytes}); err != nil {
+
+	err = pem.Encode(certOut, &pem.Block{Type: "CERTIFICATE", Bytes: derBytes})
+	if err != nil {
 		return emptyCert, nil, err
 	}
 
@@ -150,7 +160,8 @@ func Certificate(host ...string) (tls.Certificate, *x509.CertPool, error) {
 		return emptyCert, nil, err
 	}
 
-	if err = pem.Encode(keyOut, &pem.Block{Type: "EC PRIVATE KEY", Bytes: b}); err != nil {
+	err = pem.Encode(keyOut, &pem.Block{Type: "EC PRIVATE KEY", Bytes: b})
+	if err != nil {
 		return emptyCert, nil, err
 	}
 

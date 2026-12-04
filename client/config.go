@@ -3,8 +3,10 @@ package client
 import (
 	"context"
 	"crypto/tls"
+	"slices"
 	"time"
 
+	"github.com/go-orb/go-orb/codecs"
 	"github.com/go-orb/go-orb/config"
 )
 
@@ -16,8 +18,12 @@ var (
 	// DefaultConfigSection is the default config section for the client.
 	DefaultConfigSection = "client"
 
-	// DefaultContentType is the default Content-Type for calls.
+	// DefaultAccept is the default Accept for requests/streams.
+	DefaultAccept = "application/x-protobuf"
+
+	// DefaultContentType is the default Content-Type for requests/streams.
 	DefaultContentType = "application/x-protobuf"
+
 	// DefaultPreferredTransports set's in which order a transport will be selected.
 	DefaultPreferredTransports = []string{
 		"memory",
@@ -93,7 +99,10 @@ type Config struct {
 
 	Middleware []MiddlewareConfig
 
-	// Used to select a codec
+	// Accept is the default Accept for requests/streams.
+	Accept string `json:"accept" yaml:"accept"`
+
+	// ContentType is the default Content-Type for requests/streams.
 	ContentType string `json:"contentType" yaml:"contentType"`
 
 	// PreferredTransports contains a list of transport names in preferred order.
@@ -120,17 +129,22 @@ type Config struct {
 	// Stream timeout for the stream
 	StreamTimeout config.Duration `json:"streamTimeout" yaml:"streamTimeout"`
 	// TLS config.
-	TLSConfig *tls.Config
+	TLSConfig *tls.Config `json:"-" yaml:"-"`
 
 	// Namespace registry filter.
 	Namespace string `json:"namespace" yaml:"namespace"`
 
 	// Region registry filter.
 	Region string `json:"region" yaml:"region"`
-}
 
-func (c *Config) config() *Config {
-	return c
+	// Codecs resolves codecs for encoding/decoding client requests and responses.
+	Codecs codecs.Resolver `json:"-" yaml:"-"`
+
+	// Middlewares resolves configured client middlewares by name.
+	Middlewares MiddlewareResolver `json:"-" yaml:"-"`
+
+	// Memory resolves in-process memory servers.
+	Memory MemoryResolver `json:"-" yaml:"-"`
 }
 
 // WithClientPlugin set the client implementation to use.
@@ -147,6 +161,15 @@ func WithClientContentType(n string) Option {
 	return func(cfg ConfigType) {
 		c := cfg.config()
 		c.ContentType = n
+	}
+}
+
+// WithClientAccept set's the Accept header other than the default
+// for this client.
+func WithClientAccept(n string) Option {
+	return func(cfg ConfigType) {
+		c := cfg.config()
+		c.Accept = n
 	}
 }
 
@@ -262,12 +285,37 @@ func WithClientRegion(r string) Option {
 	}
 }
 
+// WithClientCodecs sets the codec resolver used by the client and its transports.
+func WithClientCodecs(r codecs.Resolver) Option {
+	return func(cfg ConfigType) {
+		c := cfg.config()
+		c.Codecs = r
+	}
+}
+
+// WithClientMiddlewareResolver sets the middleware resolver used by the client.
+func WithClientMiddlewareResolver(r MiddlewareResolver) Option {
+	return func(cfg ConfigType) {
+		c := cfg.config()
+		c.Middlewares = r
+	}
+}
+
+// WithClientMemory sets the in-process memory server resolver used by the client.
+func WithClientMemory(r MemoryResolver) Option {
+	return func(cfg ConfigType) {
+		c := cfg.config()
+		c.Memory = r
+	}
+}
+
 // NewConfig generates a new config with all the defaults.
 func NewConfig(opts ...Option) Config {
 	cfg := Config{
 		Plugin:              DefaultClientPlugin,
+		Accept:              DefaultAccept,
 		ContentType:         DefaultContentType,
-		PreferredTransports: DefaultPreferredTransports,
+		PreferredTransports: slices.Clone(DefaultPreferredTransports),
 		PoolHosts:           DefaultPoolHosts,
 		PoolSize:            DefaultPoolSize,
 		PoolTTL:             config.Duration(DefaultPoolTTL),
@@ -285,11 +333,17 @@ func NewConfig(opts ...Option) Config {
 
 	return cfg
 }
+func (c *Config) config() *Config {
+	return c
+}
 
 // CallOptions are options used to make calls to a server.
 type CallOptions struct {
 	// Used to select a codec
 	ContentType string
+
+	// Used to select a codec for the response
+	Accept string
 
 	// PreferredTransports contains a list of transport names in preferred order.
 	PreferredTransports []string
@@ -318,7 +372,7 @@ type CallOptions struct {
 	// Only <scheme>://<host:port> will be used from it.
 	URL string
 	// TLS config.
-	TLSConfig *tls.Config
+	TLSConfig *tls.Config `json:"-" yaml:"-"`
 
 	// Metadata to be sent with the request.
 	Metadata map[string]string
@@ -347,7 +401,18 @@ type CallOption func(*CallOptions)
 // WithContentType set's the call's Content-Type.
 func WithContentType(ct string) CallOption {
 	return func(o *CallOptions) {
+		if o.Accept == o.ContentType {
+			o.Accept = ct
+		}
+
 		o.ContentType = ct
+	}
+}
+
+// WithAccept set's the call's Accept header.
+func WithAccept(a string) CallOption {
+	return func(o *CallOptions) {
+		o.Accept = a
 	}
 }
 

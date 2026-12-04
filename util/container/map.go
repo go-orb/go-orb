@@ -1,6 +1,7 @@
 package container
 
 // Map is a map container for function factories.
+// This is not concurrent safe, use SafeMap if you need that.
 type Map[K Hashable, T any] struct {
 	elements map[K]T
 }
